@@ -25,14 +25,12 @@ public class WalletService {
 
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "User not found"
+                        HttpStatus.NOT_FOUND, "User not found"
                 ));
 
         if (walletRepository.findByUserId(user.getId()).isPresent()) {
             throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Wallet already exists"
+                    HttpStatus.CONFLICT, "Wallet already exists"
             );
         }
 
@@ -56,14 +54,12 @@ public class WalletService {
 
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "User not found"
+                        HttpStatus.NOT_FOUND, "User not found"
                 ));
 
         Wallet wallet = walletRepository.findByUserId(user.getId())
                 .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Wallet not found"
+                        HttpStatus.NOT_FOUND, "Wallet not found"
                 ));
 
         return WalletResponse.builder()
@@ -77,16 +73,28 @@ public class WalletService {
     @Transactional
     public WalletResponse topUpWallet(String email, BigDecimal amount) {
 
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Top-up amount must be greater than zero"
+            );
+        }
+
+        if (amount.stripTrailingZeros().scale() > 2) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Top-up amount cannot have more than 2 decimal places"
+            );
+        }
+
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "User not found"
+                        HttpStatus.NOT_FOUND, "User not found"
                 ));
 
-        Wallet wallet = walletRepository.findByUserId(user.getId())
+        Wallet wallet = walletRepository.findByUserIdForUpdate(user.getId())
                 .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Wallet not found"
+                        HttpStatus.NOT_FOUND, "Wallet not found"
                 ));
 
         wallet.setBalance(wallet.getBalance().add(amount));

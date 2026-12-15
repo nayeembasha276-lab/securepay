@@ -24,8 +24,31 @@ public class TransactionService {
     private final UserRepository userRepository;
 
     @Transactional
-    public TransferResponse transferMoney(String senderEmail, TransferRequest request) {
+    public TransferResponse transferMoney(
+            String senderEmail,
+            TransferRequest request) {
 
+        // Validate request
+        if (request == null || request.getReceiverWalletId() == null
+                || request.getReceiverWalletId() <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Invalid receiver wallet ID");
+        }
+
+        BigDecimal amount = request.getAmount();
+
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Invalid transfer amount");
+        }
+
+        if (amount.stripTrailingZeros().scale() > 2) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Transfer amount cannot have more than 2 decimal places");
+        }
+
+        // Find sender
         var senderUser = userRepository.findByEmail(senderEmail)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Sender not found"));
@@ -37,17 +60,19 @@ public class TransactionService {
         Long senderId = senderWallet.getId();
         Long receiverId = request.getReceiverWalletId();
 
+        // Prevent self-transfer
         if (senderId.equals(receiverId)) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Cannot transfer money to your own wallet");
         }
 
-
+        // Lock wallets in ascending ID order
         Wallet firstWallet;
         Wallet secondWallet;
 
         if (senderId < receiverId) {
+
             firstWallet = walletRepository.findByIdForUpdate(senderId)
                     .orElseThrow(() -> new ResponseStatusException(
                             HttpStatus.NOT_FOUND, "Sender wallet not found"));
@@ -55,7 +80,9 @@ public class TransactionService {
             secondWallet = walletRepository.findByIdForUpdate(receiverId)
                     .orElseThrow(() -> new ResponseStatusException(
                             HttpStatus.NOT_FOUND, "Receiver wallet not found"));
+
         } else {
+
             firstWallet = walletRepository.findByIdForUpdate(receiverId)
                     .orElseThrow(() -> new ResponseStatusException(
                             HttpStatus.NOT_FOUND, "Receiver wallet not found"));
@@ -71,28 +98,25 @@ public class TransactionService {
         Wallet receiverWallet = receiverId.equals(firstWallet.getId())
                 ? firstWallet : secondWallet;
 
-        BigDecimal amount = request.getAmount();
-
-        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Invalid transfer amount");
-        }
-
+        // Check balance
         if (senderWallet.getBalance().compareTo(amount) < 0) {
             throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Insufficient wallet balance");
+                    HttpStatus.BAD_REQUEST,
+                    "Insufficient wallet balance");
         }
 
+        // Debit sender
+        senderWallet.setBalance(
+                senderWallet.getBalance().subtract(amount));
 
-        senderWallet.setBalance(senderWallet.getBalance().subtract(amount));
-
-
-        receiverWallet.setBalance(receiverWallet.getBalance().add(amount));
+        // Credit receiver
+        receiverWallet.setBalance(
+                receiverWallet.getBalance().add(amount));
 
         walletRepository.save(senderWallet);
         walletRepository.save(receiverWallet);
 
-
+        // Save transaction record
         Transaction transaction = Transaction.builder()
                 .senderWallet(senderWallet)
                 .receiverWallet(receiverWallet)
@@ -100,7 +124,8 @@ public class TransactionService {
                 .status("SUCCESS")
                 .build();
 
-        Transaction savedTransaction = transactionRepository.save(transaction);
+        Transaction savedTransaction =
+                transactionRepository.save(transaction);
 
         return TransferResponse.builder()
                 .transactionId(savedTransaction.getId())

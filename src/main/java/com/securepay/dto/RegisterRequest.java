@@ -1,5 +1,7 @@
 package com.securepay.dto;
 
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.securepay.util.InputSanitizer;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -18,4 +20,14 @@ public class RegisterRequest {
     @NotBlank(message = "Password is required")
     @Size(min = 8, message = "Password must contain at least 8 characters")
     private String password;
+
+    @JsonSetter("fullName")
+    public void setFullName(String fullName) {
+        this.fullName = InputSanitizer.sanitize(fullName);
+    }
+
+    @JsonSetter("email")
+    public void setEmail(String email) {
+        this.email = InputSanitizer.sanitize(email);
+    }
 }
