@@ -1,5 +1,7 @@
 package com.securepay.service;
 
+import com.securepay.dto.TransactionHistoryItemResponse;
+import com.securepay.dto.TransactionHistoryResponse;
 import com.securepay.dto.TransferRequest;
 import com.securepay.dto.TransferResponse;
 import com.securepay.entity.Transaction;
@@ -8,6 +10,10 @@ import com.securepay.repository.TransactionRepository;
 import com.securepay.repository.UserRepository;
 import com.securepay.repository.WalletRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +28,64 @@ public class TransactionService {
     private final TransactionRepository transactionRepository;
     private final WalletRepository walletRepository;
     private final UserRepository userRepository;
+
+    @Transactional(readOnly = true)
+    public TransactionHistoryResponse getTransactionHistory(
+            String userEmail,
+            int page,
+            int size) {
+
+        if (page < 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Page must be zero or greater");
+        }
+
+        if (size < 1 || size > 100) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Page size must be between 1 and 100");
+        }
+
+        var user = userRepository.findByEmail(userEmail)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "User not found"));
+
+        Wallet wallet = walletRepository.findByUserId(user.getId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Wallet not found"));
+
+        Pageable pageable = PageRequest.of(
+                page,
+                size,
+                Sort.by(
+                        Sort.Order.desc("createdAt"),
+                        Sort.Order.desc("id")));
+
+        Page<Transaction> transactions =
+                transactionRepository.findWalletTransactions(
+                        wallet.getId(), pageable);
+
+        return TransactionHistoryResponse.builder()
+                .content(transactions.getContent().stream()
+                        .map(transaction -> TransactionHistoryItemResponse
+                                .builder()
+                                .transactionId(transaction.getId())
+                                .senderWalletId(
+                                        transaction.getSenderWallet().getId())
+                                .receiverWalletId(
+                                        transaction.getReceiverWallet().getId())
+                                .amount(transaction.getAmount())
+                                .status(transaction.getStatus())
+                                .createdAt(transaction.getCreatedAt())
+                                .build())
+                        .toList())
+                .page(transactions.getNumber())
+                .size(transactions.getSize())
+                .totalElements(transactions.getTotalElements())
+                .totalPages(transactions.getTotalPages())
+                .last(transactions.isLast())
+                .build();
+    }
 
     @Transactional
     public TransferResponse transferMoney(

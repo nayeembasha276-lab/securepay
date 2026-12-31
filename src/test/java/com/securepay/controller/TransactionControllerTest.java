@@ -1,6 +1,8 @@
 package com.securepay.controller;
 
 import com.securepay.config.SecurityConfig;
+import com.securepay.dto.TransactionHistoryItemResponse;
+import com.securepay.dto.TransactionHistoryResponse;
 import com.securepay.dto.TransferRequest;
 import com.securepay.dto.TransferResponse;
 import com.securepay.security.CustomUserDetailsService;
@@ -19,11 +21,13 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -45,6 +49,95 @@ class TransactionControllerTest {
 
     @MockitoBean
     private CustomUserDetailsService customUserDetailsService;
+
+    @Test
+    @WithMockUser(username = EMAIL)
+    void transactionHistoryShouldReturnPaginatedTransactions()
+            throws Exception {
+        TransactionHistoryItemResponse item =
+                TransactionHistoryItemResponse.builder()
+                        .transactionId(40L)
+                        .senderWalletId(10L)
+                        .receiverWalletId(20L)
+                        .amount(new BigDecimal("25.50"))
+                        .status("SUCCESS")
+                        .createdAt(LocalDateTime.of(2026, 12, 20, 12, 0))
+                        .build();
+        TransactionHistoryResponse response =
+                TransactionHistoryResponse.builder()
+                        .content(List.of(item))
+                        .page(0)
+                        .size(10)
+                        .totalElements(1)
+                        .totalPages(1)
+                        .last(true)
+                        .build();
+        when(transactionService.getTransactionHistory(EMAIL, 0, 10))
+                .thenReturn(response);
+
+        mockMvc.perform(get("/api/v1/transactions?page=0&size=10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].transactionId").value(40))
+                .andExpect(jsonPath("$.content[0].senderWalletId").value(10))
+                .andExpect(jsonPath("$.content[0].receiverWalletId").value(20))
+                .andExpect(jsonPath("$.content[0].amount").value(25.50))
+                .andExpect(jsonPath("$.content[0].status").value("SUCCESS"))
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(10))
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.totalPages").value(1))
+                .andExpect(jsonPath("$.last").value(true));
+
+        verify(transactionService).getTransactionHistory(EMAIL, 0, 10);
+    }
+
+    @Test
+    @WithMockUser(username = EMAIL)
+    void transactionHistoryShouldUseDefaultPaginationParameters()
+            throws Exception {
+        when(transactionService.getTransactionHistory(EMAIL, 0, 10))
+                .thenReturn(TransactionHistoryResponse.builder()
+                        .content(List.of())
+                        .page(0)
+                        .size(10)
+                        .totalElements(0)
+                        .totalPages(0)
+                        .last(true)
+                        .build());
+
+        mockMvc.perform(get("/api/v1/transactions"))
+                .andExpect(status().isOk());
+
+        verify(transactionService).getTransactionHistory(EMAIL, 0, 10);
+    }
+
+    @Test
+    @WithMockUser(username = EMAIL)
+    void transactionHistoryShouldAcceptExplicitPaginationParameters()
+            throws Exception {
+        when(transactionService.getTransactionHistory(EMAIL, 2, 5))
+                .thenReturn(TransactionHistoryResponse.builder()
+                        .content(List.of())
+                        .page(2)
+                        .size(5)
+                        .totalElements(0)
+                        .totalPages(0)
+                        .last(true)
+                        .build());
+
+        mockMvc.perform(get("/api/v1/transactions?page=2&size=5"))
+                .andExpect(status().isOk());
+
+        verify(transactionService).getTransactionHistory(EMAIL, 2, 5);
+    }
+
+    @Test
+    void transactionHistoryShouldRequireAuthentication() throws Exception {
+        mockMvc.perform(get("/api/v1/transactions?page=0&size=10"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(transactionService);
+    }
 
     @Test
     @WithMockUser(username = EMAIL)

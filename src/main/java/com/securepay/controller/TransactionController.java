@@ -1,5 +1,6 @@
 package com.securepay.controller;
 
+import com.securepay.dto.TransactionHistoryResponse;
 import com.securepay.dto.TransferRequest;
 import com.securepay.dto.TransferResponse;
 import com.securepay.service.TransactionService;
@@ -10,6 +11,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import org.springframework.http.ResponseEntity;
@@ -24,6 +26,42 @@ import org.springframework.web.bind.annotation.*;
 public class TransactionController {
 
     private final TransactionService transactionService;
+
+    @GetMapping
+    @Operation(
+            summary = "Get transaction history",
+            description = "Returns a page of transactions involving the "
+                    + "authenticated user's wallet, ordered newest first.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200",
+                    description = "Transaction history returned",
+                    content = @Content(schema =
+                            @Schema(implementation =
+                                    TransactionHistoryResponse.class))),
+            @ApiResponse(responseCode = "400",
+                    description = "Page must be zero or greater and size must "
+                            + "be between 1 and 100"),
+            @ApiResponse(responseCode = "401",
+                    description = "Authentication is required"),
+            @ApiResponse(responseCode = "404",
+                    description = "Authenticated user or wallet was not found"),
+            @ApiResponse(responseCode = "429",
+                    description = "Request rate limit exceeded")
+    })
+    public ResponseEntity<TransactionHistoryResponse> getTransactionHistory(
+            @Parameter(description = "Zero-based page index.", example = "0")
+            @RequestParam(defaultValue = "0") int page,
+            @Parameter(description = "Number of transactions per page "
+                    + "(maximum 100).", example = "10")
+            @RequestParam(defaultValue = "10") int size,
+            Authentication authentication) {
+
+        TransactionHistoryResponse response =
+                transactionService.getTransactionHistory(
+                        authentication.getName(), page, size);
+
+        return ResponseEntity.ok(response);
+    }
 
     @PostMapping("/transfer")
     @Operation(

@@ -1,5 +1,6 @@
 package com.securepay.service;
 
+import com.securepay.dto.TransactionHistoryResponse;
 import com.securepay.dto.TransferRequest;
 import com.securepay.dto.TransferResponse;
 import com.securepay.entity.Transaction;
@@ -8,21 +9,30 @@ import com.securepay.entity.Wallet;
 import com.securepay.repository.TransactionRepository;
 import com.securepay.repository.UserRepository;
 import com.securepay.repository.WalletRepository;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -41,6 +51,166 @@ class TransactionServiceTest {
 
     @InjectMocks
     private TransactionService transactionService;
+
+    @Test
+    void getTransactionHistoryShouldReturnPaginatedTransactions() {
+        User user = User.builder().id(10L).email("user@example.com").build();
+        Wallet wallet = Wallet.builder().id(25L).user(user).build();
+        Wallet senderWallet = Wallet.builder().id(30L).build();
+        Wallet receiverWallet = Wallet.builder().id(40L).build();
+        LocalDateTime createdAt = LocalDateTime.of(2026, 12, 31, 9, 0);
+        Transaction first = Transaction.builder()
+                .id(100L)
+                .senderWallet(senderWallet)
+                .receiverWallet(wallet)
+                .amount(new BigDecimal("12.50"))
+                .status("SUCCESS")
+                .createdAt(createdAt)
+                .build();
+        Transaction second = Transaction.builder()
+                .id(101L)
+                .senderWallet(wallet)
+                .receiverWallet(receiverWallet)
+                .amount(new BigDecimal("4.25"))
+                .status("SUCCESS")
+                .createdAt(createdAt.minusMinutes(1))
+                .build();
+        PageRequest expectedPageable = PageRequest.of(
+                1, 2, Sort.by(
+                        Sort.Order.desc("createdAt"),
+                        Sort.Order.desc("id")));
+        PageImpl<Transaction> transactionPage =
+                new PageImpl<>(List.of(first, second), expectedPageable, 5);
+
+        when(userRepository.findByEmail("user@example.com"))
+                .thenReturn(Optional.of(user));
+        when(walletRepository.findByUserId(10L))
+                .thenReturn(Optional.of(wallet));
+        when(transactionRepository.findWalletTransactions(
+                eq(25L), any(Pageable.class)))
+                .thenReturn(transactionPage);
+
+        TransactionHistoryResponse response =
+                transactionService.getTransactionHistory(
+                        "user@example.com", 1, 2);
+
+        assertEquals(2, response.getContent().size());
+        assertEquals(100L, response.getContent().get(0).getTransactionId());
+        assertEquals(30L, response.getContent().get(0).getSenderWalletId());
+        assertEquals(25L,
+                response.getContent().get(0).getReceiverWalletId());
+        assertEquals(new BigDecimal("12.50"),
+                response.getContent().get(0).getAmount());
+        assertEquals("SUCCESS", response.getContent().get(0).getStatus());
+        assertEquals(createdAt, response.getContent().get(0).getCreatedAt());
+        assertEquals(101L, response.getContent().get(1).getTransactionId());
+        assertEquals(25L, response.getContent().get(1).getSenderWalletId());
+        assertEquals(40L,
+                response.getContent().get(1).getReceiverWalletId());
+        assertEquals(1, response.getPage());
+        assertEquals(2, response.getSize());
+        assertEquals(5L, response.getTotalElements());
+        assertEquals(3, response.getTotalPages());
+        assertFalse(response.isLast());
+
+        ArgumentCaptor<Pageable> pageableCaptor =
+                ArgumentCaptor.forClass(Pageable.class);
+        verify(transactionRepository).findWalletTransactions(
+                eq(25L), pageableCaptor.capture());
+        assertEquals(expectedPageable, pageableCaptor.getValue());
+        verify(userRepository).findByEmail("user@example.com");
+        verify(walletRepository).findByUserId(10L);
+    }
+
+    @Test
+    void getTransactionHistoryShouldReturnEmptyPage() {
+        User user = User.builder().id(10L).email("user@example.com").build();
+        Wallet wallet = Wallet.builder().id(25L).user(user).build();
+        when(userRepository.findByEmail("user@example.com"))
+                .thenReturn(Optional.of(user));
+        when(walletRepository.findByUserId(10L))
+                .thenReturn(Optional.of(wallet));
+        when(transactionRepository.findWalletTransactions(
+                eq(25L), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(
+                        List.of(), PageRequest.of(2, 10), 0));
+
+        TransactionHistoryResponse response =
+                transactionService.getTransactionHistory(
+                        "user@example.com", 2, 10);
+
+        assertEquals(List.of(), response.getContent());
+        assertEquals(2, response.getPage());
+        assertEquals(10, response.getSize());
+        assertEquals(0L, response.getTotalElements());
+        assertEquals(0, response.getTotalPages());
+        assertTrue(response.isLast());
+        verify(transactionRepository).findWalletTransactions(
+                eq(25L), any(Pageable.class));
+    }
+
+    @Test
+    void getTransactionHistoryShouldRejectNegativePage() {
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> transactionService.getTransactionHistory(
+                        "user@example.com", -1, 10));
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        verify(userRepository, never()).findByEmail(any());
+    }
+
+    @Test
+    void getTransactionHistoryShouldRejectInvalidSize() {
+        ResponseStatusException zeroSizeException = assertThrows(
+                ResponseStatusException.class,
+                () -> transactionService.getTransactionHistory(
+                        "user@example.com", 0, 0));
+        ResponseStatusException excessiveSizeException = assertThrows(
+                ResponseStatusException.class,
+                () -> transactionService.getTransactionHistory(
+                        "user@example.com", 0, 101));
+
+        assertEquals(HttpStatus.BAD_REQUEST,
+                zeroSizeException.getStatusCode());
+        assertEquals(HttpStatus.BAD_REQUEST,
+                excessiveSizeException.getStatusCode());
+        verify(userRepository, never()).findByEmail(any());
+    }
+
+    @Test
+    void getTransactionHistoryShouldReturn404WhenUserNotFound() {
+        when(userRepository.findByEmail("missing@example.com"))
+                .thenReturn(Optional.empty());
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> transactionService.getTransactionHistory(
+                        "missing@example.com", 0, 10));
+
+        assertEquals(HttpStatus.NOT_FOUND, exception.getStatusCode());
+        verify(walletRepository, never()).findByUserId(any());
+        verify(transactionRepository, never())
+                .findWalletTransactions(any(), any(Pageable.class));
+    }
+
+    @Test
+    void getTransactionHistoryShouldReturn404WhenWalletNotFound() {
+        User user = User.builder().id(10L).email("user@example.com").build();
+        when(userRepository.findByEmail("user@example.com"))
+                .thenReturn(Optional.of(user));
+        when(walletRepository.findByUserId(10L))
+                .thenReturn(Optional.empty());
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> transactionService.getTransactionHistory(
+                        "user@example.com", 0, 10));
+
+        assertEquals(HttpStatus.NOT_FOUND, exception.getStatusCode());
+        verify(transactionRepository, never())
+                .findWalletTransactions(any(), any(Pageable.class));
+    }
 
     @Test
     void transferMoneyShouldCompleteSuccessfulPeerToPeerTransfer() {
